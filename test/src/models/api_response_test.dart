@@ -250,4 +250,78 @@ void main() {
     expect(response.requestSize, 0.0);
     expect(response.responseSize, 0.0);
   });
+
+  group('toCurl', () {
+    ApiResponse curlOf({
+      String baseUrl = 'https://example.com',
+      String path = '/api',
+      String method = 'POST',
+      String? contentType = 'application/json',
+      Map<String, dynamic> headers = const {},
+      Map<String, dynamic> queryParameters = const {},
+      dynamic request,
+    }) =>
+        ApiResponse.mock().copyWith(
+          baseUrl: baseUrl,
+          path: path,
+          method: method,
+          contentType: contentType,
+          headers: headers,
+          queryParameters: queryParameters,
+          request: request,
+        );
+
+    test('quotes header and body values for the shell', () {
+      final curl = curlOf(
+        headers: {'X-Token': r'a"b$c`d\e'},
+        request: {'text': r"it's $HOME"},
+      ).toCurl();
+
+      expect(curl, contains(r"""-H 'X-Token: a"b$c`d\e'"""));
+      expect(curl, contains(r"""--data-raw '{"text":"it'\''s $HOME"}'"""));
+    });
+
+    test('encodes query parameters and does not throw on %', () {
+      final curl = curlOf(
+        method: 'GET',
+        queryParameters: {
+          'q': 'a&b=c 100%',
+          'city': '北京',
+          'ids': [1, 2],
+        },
+      ).toCurl();
+
+      expect(
+        curl,
+        contains(
+          "'https://example.com/api?q=a%26b%3Dc+100%25"
+          "&city=%E5%8C%97%E4%BA%AC&ids=1&ids=2'",
+        ),
+      );
+    });
+
+    test('an absolute path ignores the base url', () {
+      final curl = curlOf(
+        method: 'GET',
+        path: 'https://other.com/x',
+      ).toCurl();
+
+      expect(curl, endsWith("'https://other.com/x'"));
+    });
+
+    test('a string body is sent as it is', () {
+      final curl = curlOf(request: '{"a":1}').toCurl();
+
+      expect(curl, contains("""--data-raw '{"a":1}'"""));
+    });
+
+    test('a url encoded map body is sent as form fields', () {
+      final curl = curlOf(
+        contentType: 'application/x-www-form-urlencoded',
+        request: {'name': 'a b', 'x': '&'},
+      ).toCurl();
+
+      expect(curl, contains("--data-raw 'name=a+b&x=%26'"));
+    });
+  });
 }

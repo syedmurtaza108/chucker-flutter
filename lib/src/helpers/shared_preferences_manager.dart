@@ -25,27 +25,37 @@ class SharedPreferencesManager {
   static const String _kApiResponses = 'api_responses';
   static const String _kSettings = 'chucker_settings';
 
+  /// Reads, changes and writes the saved list with no `await` in between, so
+  /// concurrent requests cannot overwrite each other's records.
+  /// [SharedPreferences] reads and updates its cache synchronously.
+  Future<void> _update(
+    List<ApiResponse> Function(List<ApiResponse> apis) change,
+  ) async {
+    final preferences = await SharedPreferences.getInstance();
+    final apis = change(_decode(preferences.getString(_kApiResponses)));
+    await preferences.setString(_kApiResponses, jsonEncode(apis));
+  }
+
+  static List<ApiResponse> _decode(String? json) {
+    if (json == null) {
+      return [];
+    }
+    return (jsonDecode(json) as List<dynamic>)
+        .map((item) => ApiResponse.fromJson(item as Map<String, dynamic>))
+        .toList()
+      ..sort((a, b) => b.requestTime.compareTo(a.requestTime));
+  }
+
   ///[addApiResponse] sets an API response to local disk
   Future<void> addApiResponse(ApiResponse apiResponse) async {
-    if (ChuckerUiHelper.settings.apiThresholds == 0) {
+    final threshold = ChuckerUiHelper.settings.apiThresholds;
+    if (threshold <= 0) {
       return;
     }
-    final newResponses = List<ApiResponse>.empty(growable: true);
-
-    final previousResponses = await getAllApiResponses();
-
-    if (previousResponses.length == ChuckerUiHelper.settings.apiThresholds) {
-      previousResponses.removeAt(previousResponses.length - 1);
-    }
-
-    newResponses
-      ..addAll(previousResponses)
-      ..add(apiResponse);
-
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(
-      _kApiResponses,
-      jsonEncode(newResponses),
+    // Newest first; keeping only the newest `threshold - 1` also trims the
+    // list when the threshold was lowered after records were saved.
+    await _update(
+      (apis) => [...apis.take(threshold - 1), apiResponse],
     );
   }
 
@@ -72,30 +82,16 @@ class SharedPreferencesManager {
   }
 
   ///[deleteAnApi] deletes an api record from local disk
-  Future<void> deleteAnApi(String dateTime) async {
-    final apis = await getAllApiResponses();
-    apis.removeWhere((e) => e.requestTime.toString() == dateTime);
-
-    final preferences = await SharedPreferences.getInstance();
-
-    await preferences.setString(
-      _kApiResponses,
-      jsonEncode(apis),
-    );
-  }
+  Future<void> deleteAnApi(String dateTime) => _update(
+        (apis) =>
+            apis..removeWhere((e) => e.requestTime.toString() == dateTime),
+      );
 
   ///[deleteAnApi] deletes an api record from local disk
-  Future<void> deleteSelected(List<String> dateTimes) async {
-    final apis = await getAllApiResponses();
-    apis.removeWhere((e) => dateTimes.contains(e.requestTime.toString()));
-
-    final preferences = await SharedPreferences.getInstance();
-
-    await preferences.setString(
-      _kApiResponses,
-      jsonEncode(apis),
-    );
-  }
+  Future<void> deleteSelected(List<String> dateTimes) => _update(
+        (apis) => apis
+          ..removeWhere((e) => dateTimes.contains(e.requestTime.toString())),
+      );
 
   ///[setSettings] saves the chucker settings in user's disk
   Future<void> setSettings(Settings settings) async {

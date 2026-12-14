@@ -13,8 +13,6 @@ class ChuckerHttpClient extends BaseClient {
   ChuckerHttpClient(Client client) : _client = client;
   final Client _client;
 
-  late DateTime _requestTime;
-
   ///[onRequest] allows you to manipulate your request before letting
   ///`Chucker Flutter` processing it. E.g. you can add your logger in the
   ///following way:
@@ -55,7 +53,8 @@ class ChuckerHttpClient extends BaseClient {
 
   @override
   Future<StreamedResponse> send(BaseRequest request) async {
-    _requestTime = DateTime.now();
+    // Local: one client serves many concurrent requests.
+    final requestTime = DateTime.now();
     await SharedPreferencesManager.getInstance().getSettings();
 
     final interceptedRequest = onRequest(request);
@@ -71,19 +70,29 @@ class ChuckerHttpClient extends BaseClient {
         method: interceptedRequest.method,
         statusCode: interceptedResponse.statusCode,
         path: interceptedRequest.url.path,
-        requestTime: _requestTime,
+        requestTime: requestTime,
       );
 
-      await _saveResponse(
-        interceptedRequest,
-        bytes,
-        response.statusCode,
-        response.contentLength?.toDouble() ?? 0,
-        response.headers['content-type'] ??
-            response.headers['Content-Type'] ??
-            'N/A',
-        response.headers,
-      );
+      try {
+        await _saveResponse(
+          interceptedRequest,
+          requestTime,
+          bytes,
+          response.statusCode,
+          response.contentLength?.toDouble() ?? 0,
+          response.headers['content-type'] ??
+              response.headers['Content-Type'] ??
+              'N/A',
+          response.headers,
+        );
+      } catch (e, stackTrace) {
+        // Saving must never fail the app's request.
+        log(
+          'ChuckerFlutter: could not save the request.',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
     }
 
     return StreamedResponse(
@@ -100,6 +109,7 @@ class ChuckerHttpClient extends BaseClient {
 
   Future<void> _saveResponse(
     BaseRequest request,
+    DateTime requestTime,
     List<int> bytes,
     int statusCode,
     double contentLength,
@@ -141,7 +151,7 @@ class ChuckerHttpClient extends BaseClient {
         receiveTimeout: 0,
         request: requestBody,
         requestSize: request.contentLength?.toDouble() ?? 0,
-        requestTime: _requestTime,
+        requestTime: requestTime,
         responseSize: contentLength,
         responseTime: DateTime.now(),
         responseType: contentType,

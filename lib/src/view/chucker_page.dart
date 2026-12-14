@@ -257,8 +257,10 @@ class _ChuckerPageState extends State<ChuckerPage> {
     return false;
   }
 
+  // Chucker's own navigator (its MaterialApp), not the app's: on the app's
+  // navigator the page lost Chucker's Material, theme and localization.
   void _openSettings() {
-    ChuckerFlutter.currentNavigator?.push(
+    Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => Theme(
           data: ThemeData.light(useMaterial3: false),
@@ -269,7 +271,7 @@ class _ChuckerPageState extends State<ChuckerPage> {
   }
 
   void _openDetails(ApiResponse api) {
-    ChuckerFlutter.currentNavigator?.push(
+    Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => Theme(
           data: ThemeData.light(useMaterial3: false),

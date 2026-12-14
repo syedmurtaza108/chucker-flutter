@@ -1,6 +1,7 @@
 import 'package:chucker_flutter/src/helpers/shared_preferences_manager.dart';
 import 'package:chucker_flutter/src/models/api_response.dart';
 import 'package:chucker_flutter/src/view/chucker_page.dart';
+import 'package:chucker_flutter/src/view/settings_page.dart';
 import 'package:chucker_flutter/src/view/tabs/apis_listing.dart';
 import 'package:chucker_flutter/src/view/widgets/apis_listing_item.dart';
 import 'package:chucker_flutter/src/view/widgets/menu_buttons.dart';
@@ -225,8 +226,11 @@ void main() {
       await tester.tap(find.byType(MenuButtons));
       await tester.pumpAndSettle();
 
-      //Open settings page
+      //Open settings page on Chucker's own navigator, then go back
       await tester.tap(find.byKey(const ValueKey('menu_settings')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pumpAndSettle();
 
       //Open menu again

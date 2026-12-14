@@ -273,8 +273,7 @@ void main() {
     test('should handle deleting from empty list', () async {
       SharedPreferences.setMockInitialValues({});
 
-      await sharedPreferencesManager
-          .deleteAnApi(DateTime(2024).toString());
+      await sharedPreferencesManager.deleteAnApi(DateTime(2024).toString());
 
       final savedApis = await sharedPreferencesManager.getAllApiResponses();
       expect(savedApis.length, 0);
@@ -417,6 +416,48 @@ void main() {
       final savedApis = await sharedPreferencesManager.getAllApiResponses();
       // Should handle duplicates somehow - either replace or keep both
       expect(savedApis.length, greaterThanOrEqualTo(1));
+    });
+  });
+
+  group('addApiResponse', () {
+    test('keeps only the newest records when the threshold was lowered',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      ChuckerUiHelper.settings =
+          Settings.defaultObject().copyWith(apiThresholds: 5);
+      for (var i = 0; i < 5; i++) {
+        await sharedPreferencesManager.addApiResponse(
+          ApiResponse.mock().copyWith(requestTime: DateTime(2022, 1, i + 1)),
+        );
+      }
+
+      ChuckerUiHelper.settings =
+          Settings.defaultObject().copyWith(apiThresholds: 2);
+      await sharedPreferencesManager.addApiResponse(
+        ApiResponse.mock().copyWith(requestTime: DateTime(2022, 2)),
+      );
+
+      final responses = await sharedPreferencesManager.getAllApiResponses();
+      expect(
+        responses.map((e) => e.requestTime),
+        [DateTime(2022, 2), DateTime(2022, 1, 5)],
+      );
+      ChuckerUiHelper.settings = Settings.defaultObject();
+    });
+
+    test('concurrent saves do not overwrite each other', () async {
+      SharedPreferences.setMockInitialValues({});
+      ChuckerUiHelper.settings = Settings.defaultObject();
+
+      await Future.wait([
+        for (var i = 0; i < 10; i++)
+          sharedPreferencesManager.addApiResponse(
+            ApiResponse.mock().copyWith(requestTime: DateTime(2022, 1, i + 1)),
+          ),
+      ]);
+
+      final responses = await sharedPreferencesManager.getAllApiResponses();
+      expect(responses.length, 10);
     });
   });
 }

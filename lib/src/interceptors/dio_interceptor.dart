@@ -12,13 +12,22 @@ class ChuckerDioInterceptor extends Interceptor {
   ///Creates an interceptor that mirrors Dio traffic into Chucker storage.
   ChuckerDioInterceptor();
 
-  late DateTime _requestTime;
+  /// Key of the request start time in [RequestOptions.extra]. The time is
+  /// kept per request: one interceptor serves many concurrent requests, and
+  /// the time is also the id of a saved record.
+  static const _kRequestTime = 'chucker_request_time';
+
+  DateTime _requestTimeOf(RequestOptions options) {
+    final time = options.extra[_kRequestTime];
+    return time is DateTime ? time : DateTime.now();
+  }
+
   @override
   Future<void> onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    _requestTime = DateTime.now();
+    options.extra[_kRequestTime] = DateTime.now();
     handler.next(options);
   }
 
@@ -42,10 +51,10 @@ class ChuckerDioInterceptor extends Interceptor {
       method: method,
       statusCode: statusCode,
       path: path,
-      requestTime: _requestTime,
+      requestTime: _requestTimeOf(response.requestOptions),
     );
 
-    await _saveResponse(response);
+    await _save(() => _saveResponse(response));
 
     log('ChuckerFlutter: $method:$path - $statusCode saved.');
     handler.next(response);
@@ -70,18 +79,44 @@ class ChuckerDioInterceptor extends Interceptor {
       method: method,
       statusCode: statusCode,
       path: path,
-      requestTime: _requestTime,
+      requestTime: _requestTimeOf(err.requestOptions),
     );
-    await _saveError(err);
+    await _save(() => _saveError(err));
 
     log('ChuckerFlutter: $method:$path - $statusCode saved.');
     handler.next(err);
   }
 
+  /// Saving must never fail the app's request: an error here is only logged.
+  Future<void> _save(Future<void> Function() save) async {
+    try {
+      await save();
+    } catch (e, stackTrace) {
+      log(
+        'ChuckerFlutter: could not save the request.',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  /// Returns [data] when it can be saved as JSON, else a short text.
+  dynamic _savableBody(dynamic data) {
+    if (data is ResponseBody) {
+      return 'Stream response (not read by Chucker)';
+    }
+    try {
+      jsonEncode(data);
+      return data;
+    } catch (_) {
+      return data.toString();
+    }
+  }
+
   Future<void> _saveResponse(Response<dynamic> response) async {
     await SharedPreferencesManager.getInstance().addApiResponse(
       ApiResponse(
-        body: response.data,
+        body: _savableBody(response.data),
         path: response.requestOptions.path,
         baseUrl: response.requestOptions.baseUrl,
         method: response.requestOptions.method,
@@ -97,7 +132,7 @@ class ChuckerDioInterceptor extends Interceptor {
             response.requestOptions.receiveTimeout?.inMilliseconds ?? 0,
         request: _separateFileObjects(response.requestOptions).data,
         requestSize: 2,
-        requestTime: _requestTime,
+        requestTime: _requestTimeOf(response.requestOptions),
         responseSize: 2,
         responseTime: DateTime.now(),
         responseType: response.requestOptions.responseType.name,
@@ -108,18 +143,13 @@ class ChuckerDioInterceptor extends Interceptor {
     );
   }
 
-  Map<String, dynamic> _getJson(String data) {
-    try {
-      return jsonDecode(data) as Map<String, dynamic>;
-    } catch (e) {
-      return {};
-    }
-  }
-
   Future<void> _saveError(DioException response) async {
     await SharedPreferencesManager.getInstance().addApiResponse(
       ApiResponse(
-        body: _getJson(response.response.toString()),
+        // No response (timeout, connection error): keep the reason.
+        body: response.response != null
+            ? _savableBody(response.response!.data)
+            : '${response.type.name}: ${response.message ?? response.error}',
         path: response.requestOptions.path,
         baseUrl: response.requestOptions.baseUrl,
         method: response.requestOptions.method,
@@ -136,7 +166,7 @@ class ChuckerDioInterceptor extends Interceptor {
             response.requestOptions.receiveTimeout?.inMilliseconds ?? 0,
         request: _separateFileObjects(response.requestOptions).data,
         requestSize: 2,
-        requestTime: _requestTime,
+        requestTime: _requestTimeOf(response.requestOptions),
         responseSize: 2,
         responseTime: DateTime.now(),
         responseType: response.requestOptions.responseType.name,
