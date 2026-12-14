@@ -168,12 +168,12 @@ class ApiResponse {
       components.add('-X $method');
     }
 
+    final lowerContentType = contentType?.toLowerCase() ?? '';
+    final isUrlEncoded =
+        lowerContentType.contains('application/x-www-form-urlencoded');
     // Check if this is form data to determine which headers to exclude
-    final isFormData = contentType != null &&
-        (contentType!.toLowerCase().contains('multipart/form-data') ||
-            contentType!
-                .toLowerCase()
-                .contains('application/x-www-form-urlencoded'));
+    final isFormData =
+        lowerContentType.contains('multipart/form-data') || isUrlEncoded;
 
     headers.forEach((k, v) {
       if (k != 'Cookie') {
@@ -184,7 +184,7 @@ class ApiResponse {
             (lowerKey == 'content-type' || lowerKey == 'content-length')) {
           return;
         }
-        components.add('-H "$k: $v"');
+        components.add('-H ${_shellQuote('$k: $v')}');
       }
     });
 
@@ -195,43 +195,70 @@ class ApiResponse {
         for (final item in request as List) {
           if (item is Map) {
             item.forEach((key, value) {
-              // Escape special characters for curl -F format
-              // Need to escape: $ ` " \ and newlines
-              final fieldValue = value
-                  .toString()
-                  .replaceAll(r'\', r'\\')
-                  .replaceAll(r'$', r'\$')
-                  .replaceAll('`', r'\`')
-                  .replaceAll('"', r'\"')
-                  .replaceAll('\n', r'\n')
-                  .replaceAll('\r', r'\r');
-              components.add('-F "$key=$fieldValue"');
+              // --form-string: a value starting with @ or < is sent as text,
+              // not read from a file.
+              components.add('--form-string ${_shellQuote('$key=$value')}');
             });
           }
         }
+      } else if (request is String) {
+        // Already encoded by the app: send it as it is.
+        components.add('--data-raw ${_shellQuote(request as String)}');
+      } else if (isUrlEncoded && request is Map) {
+        final fields = (request as Map).map(
+          (key, value) => MapEntry(key.toString(), _queryValue(value)),
+        );
+        final body = Uri(queryParameters: fields).query;
+        components.add('--data-raw ${_shellQuote(body)}');
       } else {
         // Handle regular JSON or other data types
-        final encodedBody = json.encode(request).replaceAll('"', r'\"');
-        components.add('-d "$encodedBody"');
+        components.add('--data-raw ${_shellQuote(json.encode(request))}');
       }
     }
 
-    // Construct the full URL manually
-    final queryParams = queryParameters.isNotEmpty
-        ? queryParameters.entries.map((e) {
-            final key = Uri.decodeComponent(e.key);
-            final value = Uri.decodeComponent(e.value.toString());
-            return '$key=$value';
-          }).join('&')
-        : '';
-
-    final fullUrl =
-        baseUrl + path + (queryParams.isNotEmpty ? '?$queryParams' : '');
-
-    components.add('"$fullUrl"');
+    components.add(_shellQuote(_fullUrl()));
 
     return components.join(' \\\n\t');
   }
+
+  /// The request URL, built the way Dio builds it: a path starting with
+  /// `http(s):` ignores [baseUrl]; query values are percent-encoded.
+  String _fullUrl() {
+    var url = path;
+    if (!url.startsWith(RegExp('https?:'))) {
+      url = baseUrl + url;
+      final parts = url.split(':/');
+      if (parts.length == 2) {
+        url = '${parts[0]}:/${parts[1].replaceAll('//', '/')}';
+      }
+    }
+    if (queryParameters.isEmpty) {
+      return url;
+    }
+    final query = queryParameters.entries
+        .expand(
+          (e) => e.value is Iterable
+              ? (e.value as Iterable).map((v) => MapEntry(e.key, v))
+              : [e],
+        )
+        .map(
+          (e) => e.value == null
+              ? Uri.encodeQueryComponent(e.key)
+              : '${Uri.encodeQueryComponent(e.key)}='
+                  '${Uri.encodeQueryComponent(e.value.toString())}',
+        )
+        .join('&');
+    return url + (url.contains('?') ? '&' : '?') + query;
+  }
+
+  static Object _queryValue(dynamic value) => value is Iterable
+      ? value.map((v) => v.toString()).toList()
+      : value.toString();
+
+  /// Single quotes for the shell: nothing inside is expanded (`$`, backtick,
+  /// `\`, `"`); a single quote is written as `'\''`.
+  static String _shellQuote(String value) =>
+      "'${value.replaceAll("'", r"'\''")}'";
 
   /// Convert [ApiResponse] to JSON.
   Map<String, dynamic> toJson() {

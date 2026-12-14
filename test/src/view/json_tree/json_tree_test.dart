@@ -175,4 +175,28 @@ void main() {
       expect(find.text('1'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'JsonTree should not overflow when a key is longer than the screen',
+    (WidgetTester tester) async {
+      final longKey = 'a_very_long_property_name_' * 10;
+      final json = {
+        longKey: 'value',
+        '${longKey}_list': [1, 2],
+        'items': [
+          {longKey: 'value'},
+        ],
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 320, child: JsonTree(json: json)),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

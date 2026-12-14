@@ -196,17 +196,19 @@ void main() {
     dioAdapter
       ..onGet('/created', (s) => s.reply(201, {'id': 1}))
       ..onGet('/notfound', (s) => s.reply(404, {'error': 'not found'}))
-      ..onGet('/servererror',
-          (s) => s.reply(500, {'error': 'server error'}),);
+      ..onGet(
+        '/servererror',
+        (s) => s.reply(500, {'error': 'server error'}),
+      );
 
     await dio.get<dynamic>('/created');
-    
+
     try {
       await dio.get<dynamic>('/notfound');
     } catch (e) {
       // Expected error
     }
-    
+
     try {
       await dio.get<dynamic>('/servererror');
     } catch (e) {
@@ -219,4 +221,66 @@ void main() {
     expect(responses.any((r) => r.statusCode == 404), true);
     expect(responses.any((r) => r.statusCode == 500), true);
   });
+
+  group('regressions', () {
+    final localDio = Dio();
+    final adapter = DioAdapter(dio: localDio);
+
+    setUpAll(() {
+      localDio
+        ..interceptors.add(ChuckerDioInterceptor())
+        ..httpClientAdapter = adapter;
+      adapter
+        ..onGet('/a', (s) => s.reply(200, {'a': 1}, delay: 50.ms))
+        ..onGet('/b', (s) => s.reply(200, {'b': 2}))
+        ..onGet('/list-error', (s) => s.reply(500, ['e1', 'e2']));
+    });
+
+    setUp(() {
+      ChuckerFlutter.isDebugMode = true;
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('concurrent requests are all saved, each with its own time', () async {
+      final started = DateTime.now();
+      await Future.wait([
+        localDio.get<dynamic>('/a'),
+        localDio.get<dynamic>('/b'),
+      ]);
+
+      final responses = await sharedPreferencesManager.getAllApiResponses();
+
+      expect(responses.map((e) => e.path).toSet(), {'/a', '/b'});
+      final a = responses.firstWhere((e) => e.path == '/a');
+      final b = responses.firstWhere((e) => e.path == '/b');
+      expect(a.requestTime, isNot(b.requestTime));
+      expect(a.requestTime.isBefore(b.requestTime), isTrue);
+      expect(a.requestTime.isBefore(started), isFalse);
+    });
+
+    test('a stream response does not fail the request', () async {
+      final response = await localDio.get<ResponseBody>(
+        '/b',
+        options: Options(responseType: ResponseType.stream),
+      );
+
+      expect(response.statusCode, 200);
+      final responses = await sharedPreferencesManager.getAllApiResponses();
+      expect(responses.single.body, isA<String>());
+    });
+
+    test('a list error body is kept', () async {
+      await expectLater(
+        localDio.get<dynamic>('/list-error'),
+        throwsA(isA<DioException>()),
+      );
+
+      final responses = await sharedPreferencesManager.getAllApiResponses();
+      expect(responses.single.body, ['e1', 'e2']);
+    });
+  });
+}
+
+extension on int {
+  Duration get ms => Duration(milliseconds: this);
 }
